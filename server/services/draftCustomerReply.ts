@@ -25,6 +25,9 @@ export async function draftCustomerReply({
       'Use termos naturais: diga "em trânsito" para in_transit e "entregue" para delivered.',
       'Evite códigos internos e títulos como "Ação recomendada".',
       'Se a ação for verificar com a transportadora, apresente-a como próximo passo, sem prometer prazo de retorno.',
+      'Comece respondendo à principal dúvida do relato do cliente.',
+      'Se o cliente disser que o pedido não aparece no rastreio, informe o que consta no sistema interno.',
+      'Se os dados consultados não indicarem o motivo da ausência no rastreio, diga que ainda não foi possível confirmá-lo.',
     ].join(' '),
     input: [
       {
