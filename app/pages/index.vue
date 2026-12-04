@@ -3,7 +3,7 @@ import { fixtures, type Fixture } from '~/data/fixtures'
 
 type DisplayResult = {
   orderStatus: string
-  statusTone: Fixture['statusTone']
+  statusTone: 'warning' | 'success' | 'neutral' | 'danger'
   deliveryForecast: string
   lastEvent: string
   recommendedAction: string
@@ -16,11 +16,18 @@ type DisplayResult = {
 
 type TriageResponse = {
   tool: string | null
+  reason?: string
   arguments?: unknown
   result?: {
     found: boolean
-    order?: { code: string; status: string; estimatedDeliveryDate: string }
-    product?: { name: string; category: string; price: number; maxLaptopSizeInches: number | null; material: string; capacityLiters: number }
+    order?: {
+      code: string
+      status: string
+      estimatedDeliveryDate: string
+      updatedEstimatedDeliveryDate?: string | null
+      delayReason?: string | null
+      events: { description: string; occurredAt: string }[]
+    }
   }
   triage?: { action: string } | null
   reply: string
@@ -31,24 +38,9 @@ const actionLabels: Record<string, string> = {
   monitor_delivery: 'Acompanhar a entrega',
 }
 
-function fromFixture(fixture: Fixture): DisplayResult {
-  return {
-    orderStatus: fixture.orderStatus,
-    statusTone: fixture.statusTone,
-    deliveryForecast: fixture.deliveryForecast,
-    lastEvent: fixture.lastEvent,
-    recommendedAction: fixture.recommendedAction,
-    rationale: fixture.rationale,
-    suggestedReply: fixture.suggestedReply,
-    tool: 'consultarPedido (demonstração)',
-    arguments: fixture.arguments,
-    queryResult: fixture.returnExample,
-  }
-}
-
-const selectedExampleId = ref(fixtures[0]!.id)
-const report = ref(fixtures[0]!.report)
-const result = ref<DisplayResult | null>(fromFixture(fixtures[0]!))
+const selectedExampleId = ref('')
+const report = ref('')
+const result = ref<DisplayResult | null>(null)
 const isLoading = ref(false)
 const errorMessage = ref('')
 const copied = ref(false)
@@ -58,7 +50,7 @@ const activeFixture = computed(() => fixtures.find((fixture) => fixture.id === s
 function selectExample(fixture: Fixture) {
   report.value = fixture.report
   selectedExampleId.value = fixture.id
-  result.value = fromFixture(fixture)
+  result.value = null
   errorMessage.value = ''
   copied.value = false
   copyError.value = ''
@@ -86,12 +78,13 @@ async function analyzeReport() {
     })
 
     if (response.tool === null) {
+      const isMissingCode = response.reason === 'missing_order_code'
       result.value = {
-        orderStatus: 'Código necessário',
+        orderStatus: isMissingCode ? 'Código necessário' : 'Fora do escopo de consulta',
         statusTone: 'neutral',
         deliveryForecast: 'Não disponível',
         lastEvent: 'Não consultado',
-        recommendedAction: 'Solicitar o número do pedido ao cliente',
+        recommendedAction: isMissingCode ? 'Solicitar o número do pedido ao cliente' : 'Nenhuma ação operacional indicada',
         rationale: '',
         suggestedReply: response.reply,
         tool: null,
@@ -99,30 +92,18 @@ async function analyzeReport() {
         queryResult: null,
       }
     } else {
-      if (response.tool === 'lookupProduct') {
-        const product = response.result?.product
-        result.value = {
-          orderStatus: product ? product.name : 'Produto não localizado',
-          statusTone: product ? 'neutral' : 'danger',
-          deliveryForecast: product ? product.category : 'Não disponível',
-          lastEvent: product ? `Preço: R$ ${product.price.toFixed(2).replace('.', ',')}` : 'Nenhum produto encontrado',
-          recommendedAction: 'Nenhuma ação operacional indicada',
-          rationale: '',
-          suggestedReply: response.reply,
-          tool: response.tool,
-          arguments: response.arguments,
-          queryResult: response.result,
-        }
-        return
-      }
-
       const order = response.result?.order
       const found = response.result?.found === true && Boolean(order)
+      const latestEvent = order?.events.at(-1)
       result.value = {
         orderStatus: !found ? 'Pedido não localizado' : order!.status === 'in_transit' ? 'Em trânsito' : 'Entregue',
         statusTone: !found ? 'danger' : order!.status === 'in_transit' ? 'warning' : 'success',
-        deliveryForecast: found ? order!.estimatedDeliveryDate : 'Não disponível',
-        lastEvent: found ? 'Consulte os detalhes da consulta para ver os dados retornados.' : 'Nenhum pedido encontrado',
+        deliveryForecast: found
+          ? `${order!.updatedEstimatedDeliveryDate ? `Atualizada: ${order!.updatedEstimatedDeliveryDate} · ` : ''}Original: ${order!.estimatedDeliveryDate}`
+          : 'Não disponível',
+        lastEvent: found && latestEvent
+          ? `${latestEvent.description} · ${new Date(latestEvent.occurredAt).toLocaleString('pt-BR')}`
+          : found ? 'Nenhum evento registrado' : 'Nenhum pedido encontrado',
         recommendedAction: response.triage?.action
           ? actionLabels[response.triage.action] ?? response.triage.action
           : 'Nenhuma ação operacional indicada',
@@ -153,7 +134,7 @@ async function copyReply() {
   }
 }
 
-function toneClasses(tone: Fixture['statusTone']) {
+function toneClasses(tone: DisplayResult['statusTone']) {
   return {
     warning: 'bg-amber-50 text-amber-800 ring-amber-200',
     success: 'bg-emerald-50 text-emerald-800 ring-emerald-200',
@@ -268,16 +249,16 @@ function toneClasses(tone: Fixture['statusTone']) {
           <div v-else-if="result" class="divide-y divide-slate-200">
             <div class="px-5 py-5 sm:px-6">
               <div class="flex flex-wrap items-center justify-between gap-3">
-                <p class="text-xs font-medium uppercase tracking-wide text-slate-500">{{ result.tool === 'lookupProduct' ? 'Produto consultado' : 'Situação do pedido' }}</p>
+                <p class="text-xs font-medium uppercase tracking-wide text-slate-500">Situação do pedido</p>
                 <span class="inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ring-inset" :class="toneClasses(result.statusTone)">{{ result.orderStatus }}</span>
               </div>
               <dl class="mt-5 grid gap-4 sm:grid-cols-2">
-                <div><dt class="text-xs font-medium text-slate-500">{{ result.tool === 'lookupProduct' ? 'Categoria' : 'Previsão de entrega' }}</dt><dd class="mt-1.5 text-sm font-semibold leading-5 text-slate-900">{{ result.deliveryForecast }}</dd></div>
-                <div><dt class="text-xs font-medium text-slate-500">{{ result.tool === 'lookupProduct' ? 'Preço' : 'Último evento logístico' }}</dt><dd class="mt-1.5 text-sm leading-5 text-slate-800">{{ result.lastEvent }}</dd></div>
+                <div><dt class="text-xs font-medium text-slate-500">Previsão de entrega</dt><dd class="mt-1.5 text-sm font-semibold leading-5 text-slate-900">{{ result.deliveryForecast }}</dd></div>
+                <div><dt class="text-xs font-medium text-slate-500">Último evento logístico</dt><dd class="mt-1.5 text-sm leading-5 text-slate-800">{{ result.lastEvent }}</dd></div>
               </dl>
             </div>
 
-            <div v-if="result.tool !== 'lookupProduct'" class="px-5 py-5 sm:px-6">
+            <div class="px-5 py-5 sm:px-6">
                 <p class="text-xs font-medium uppercase tracking-wide text-slate-500">Ação para a operação</p>
               <p class="mt-2 text-sm font-semibold text-slate-900">{{ result.recommendedAction }}</p>
               <p class="mt-1.5 text-sm leading-6 text-slate-600">{{ result.rationale }}</p>
@@ -319,7 +300,7 @@ function toneClasses(tone: Fixture['statusTone']) {
               <svg class="size-5" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M9 3.5a5.5 5.5 0 1 0 3.45 9.78l3.64 3.63a.75.75 0 1 0 1.06-1.06l-3.63-3.64A5.5 5.5 0 0 0 9 3.5ZM5 9a4 4 0 1 1 8 0 4 4 0 0 1-8 0Z" clip-rule="evenodd" /></svg>
             </div>
             <p class="mt-3 text-sm font-medium text-slate-800">Aguardando um relato</p>
-            <p class="mt-1 text-sm text-slate-500">Escolha um exemplo para visualizar um resultado.</p>
+              <p class="mt-1 text-sm text-slate-500">Escolha um exemplo para editar a pergunta e enviar para análise.</p>
           </div>
         </section>
       </div>

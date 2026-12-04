@@ -7,5 +7,13 @@ export function lookupOrder({ orderCode }: { orderCode: string }) {
     return { found: false }
   }
 
-  return { found: true, order }
+  return {
+    found: true,
+    order: {
+      ...order,
+      updatedEstimatedDeliveryDate: order.updatedEstimatedDeliveryDate ?? null,
+      delayReason: order.delayReason ?? null,
+      events: order.events ?? [],
+    },
+  }
 }

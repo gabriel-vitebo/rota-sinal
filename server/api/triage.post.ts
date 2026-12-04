@@ -2,8 +2,9 @@ import { requestOrderLookup } from '../services/requestOrderLookup'
 import { draftCustomerReply } from '../services/draftCustomerReply'
 import { triageOrder } from '../services/triageOrder'
 import { lookupOrder } from '../utils/lookupOrder'
-import { lookupProduct } from '../utils/lookupProduct'
+import { REFERENCE_DATE } from '../data/referenceDate'
 
+const logisticsTerms = /entrega|pedido|atras|rastre|rastreio|transport|encomenda|movimenta|previs[aã]o|receb/i
 
 export default defineEventHandler(async (event) => {
   const body = await readBody(event)
@@ -16,13 +17,30 @@ export default defineEventHandler(async (event) => {
     })
   }
 
+  const hasOrderCode = /\bPED-\d+\b/i.test(message)
+
+  if (!hasOrderCode) {
+    const isLogisticsQuestion = logisticsTerms.test(message)
+    return {
+      tool: null,
+      reason: isLogisticsQuestion ? 'missing_order_code' : 'out_of_scope',
+      reply: isLogisticsQuestion
+        ? 'Posso ajudar com entrega, atraso, rastreio e movimentações. Você poderia informar o código do pedido (PED-...)?'
+        : 'Este painel atende dúvidas sobre entregas, atrasos, rastreio e movimentações de pedidos.',
+    }
+  }
+
   const requested = await requestOrderLookup(message.trim())
 
   if (requested.tool === null) {
-    return requested
+    return {
+      tool: null,
+      reason: 'out_of_scope',
+      reply: 'Este painel atende dúvidas sobre entregas, atrasos, rastreio e movimentações de pedidos.',
+    }
   }
 
-  if (requested.tool !== 'lookupOrder' && requested.tool !== 'lookupProduct') {
+  if (requested.tool !== 'lookupOrder') {
     throw createError({
       statusCode: 502,
       statusMessage: 'Unexpected tool',
@@ -44,34 +62,18 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 502, statusMessage: 'Invalid tool arguments' })
   }
 
-  let result: ReturnType<typeof lookupOrder> | ReturnType<typeof lookupProduct>
-  let triage: ReturnType<typeof triageOrder> | null = null
-  let validatedArguments: { orderCode: string } | { name: string }
+  const orderCode = 'orderCode' in args ? args.orderCode : undefined
+  const codesInMessage: string[] = message.match(/\bPED-\d+\b/g) ?? []
 
-  if (requested.tool === 'lookupOrder') {
-    const orderCode = 'orderCode' in args ? args.orderCode : undefined
-    const codesInMessage: string[] = message.match(/\bPED-\d+\b/g) ?? []
-
-    if (typeof orderCode !== 'string' || !codesInMessage.includes(orderCode)) {
-      throw createError({ statusCode: 502, statusMessage: 'Invalid order code from model' })
-    }
-
-    validatedArguments = { orderCode }
-    const orderResult = lookupOrder(validatedArguments)
-    result = orderResult
-    triage = orderResult.order?.status === 'in_transit'
-      ? triageOrder(orderResult.order, '2026-12-03')
-      : null
-  } else {
-    const name = 'name' in args ? args.name : undefined
-
-    if (typeof name !== 'string' || name.trim() === '') {
-      throw createError({ statusCode: 502, statusMessage: 'Invalid product name from model' })
-    }
-
-    validatedArguments = { name: name.trim() }
-    result = lookupProduct(validatedArguments)
+  if (typeof orderCode !== 'string' || !codesInMessage.includes(orderCode)) {
+    throw createError({ statusCode: 502, statusMessage: 'Invalid order code from model' })
   }
+
+  const validatedArguments = { orderCode }
+  const result = lookupOrder(validatedArguments)
+  const triage = result.order?.status === 'in_transit'
+    ? triageOrder(result.order, REFERENCE_DATE)
+    : null
 
   const reply = await draftCustomerReply({
     responseId: requested.responseId,
@@ -81,7 +83,7 @@ export default defineEventHandler(async (event) => {
 
 
   return {
-    tool: requested.tool,
+    tool: 'lookupOrder',
     arguments: validatedArguments,
     result,
     triage,
