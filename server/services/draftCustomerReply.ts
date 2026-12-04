@@ -16,7 +16,7 @@ export async function draftCustomerReply({
     previous_response_id: responseId,
     instructions: [
       'Escreva um rascunho curto para o cliente em português do Brasil.',
-      'Use apenas os dados do pedido e a ação recebidos no resultado da ferramenta.',
+      'Use apenas os dados recebidos no resultado da ferramenta. Para pedidos, considere também a ação operacional; para produtos, responda diretamente à dúvida usando a ficha consultada.',
       'Evite inventar causas, novas datas de entrega ou ações já realizadas.',
       'Se o pedido não foi encontrado, peça ao cliente para conferir o código.',
       'Retorne apenas o texto do rascunho.',
@@ -28,6 +28,7 @@ export async function draftCustomerReply({
       'Comece respondendo à principal dúvida do relato do cliente.',
       'Se o cliente disser que o pedido não aparece no rastreio, informe o que consta no sistema interno.',
       'Se os dados consultados não indicarem o motivo da ausência no rastreio, diga que ainda não foi possível confirmá-lo.',
+      'Para consultas de produto, não invente características. Quando um atributo estiver null ou ausente na ficha, diga claramente que essa informação não está disponível.',
     ].join(' '),
     input: [
       {

@@ -17,7 +17,11 @@ type DisplayResult = {
 type TriageResponse = {
   tool: string | null
   arguments?: unknown
-  result?: { found: boolean; order?: { code: string; status: string; estimatedDeliveryDate: string } }
+  result?: {
+    found: boolean
+    order?: { code: string; status: string; estimatedDeliveryDate: string }
+    product?: { name: string; category: string; price: number; maxLaptopSizeInches: number | null; material: string; capacityLiters: number }
+  }
   triage?: { action: string } | null
   reply: string
 }
@@ -95,6 +99,23 @@ async function analyzeReport() {
         queryResult: null,
       }
     } else {
+      if (response.tool === 'lookupProduct') {
+        const product = response.result?.product
+        result.value = {
+          orderStatus: product ? product.name : 'Produto não localizado',
+          statusTone: product ? 'neutral' : 'danger',
+          deliveryForecast: product ? product.category : 'Não disponível',
+          lastEvent: product ? `Preço: R$ ${product.price.toFixed(2).replace('.', ',')}` : 'Nenhum produto encontrado',
+          recommendedAction: 'Nenhuma ação operacional indicada',
+          rationale: '',
+          suggestedReply: response.reply,
+          tool: response.tool,
+          arguments: response.arguments,
+          queryResult: response.result,
+        }
+        return
+      }
+
       const order = response.result?.order
       const found = response.result?.found === true && Boolean(order)
       result.value = {
@@ -247,16 +268,16 @@ function toneClasses(tone: Fixture['statusTone']) {
           <div v-else-if="result" class="divide-y divide-slate-200">
             <div class="px-5 py-5 sm:px-6">
               <div class="flex flex-wrap items-center justify-between gap-3">
-                <p class="text-xs font-medium uppercase tracking-wide text-slate-500">Situação do pedido</p>
+                <p class="text-xs font-medium uppercase tracking-wide text-slate-500">{{ result.tool === 'lookupProduct' ? 'Produto consultado' : 'Situação do pedido' }}</p>
                 <span class="inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ring-inset" :class="toneClasses(result.statusTone)">{{ result.orderStatus }}</span>
               </div>
               <dl class="mt-5 grid gap-4 sm:grid-cols-2">
-                <div><dt class="text-xs font-medium text-slate-500">Previsão de entrega</dt><dd class="mt-1.5 text-sm font-semibold leading-5 text-slate-900">{{ result.deliveryForecast }}</dd></div>
-                <div><dt class="text-xs font-medium text-slate-500">Último evento logístico</dt><dd class="mt-1.5 text-sm leading-5 text-slate-800">{{ result.lastEvent }}</dd></div>
+                <div><dt class="text-xs font-medium text-slate-500">{{ result.tool === 'lookupProduct' ? 'Categoria' : 'Previsão de entrega' }}</dt><dd class="mt-1.5 text-sm font-semibold leading-5 text-slate-900">{{ result.deliveryForecast }}</dd></div>
+                <div><dt class="text-xs font-medium text-slate-500">{{ result.tool === 'lookupProduct' ? 'Preço' : 'Último evento logístico' }}</dt><dd class="mt-1.5 text-sm leading-5 text-slate-800">{{ result.lastEvent }}</dd></div>
               </dl>
             </div>
 
-            <div class="px-5 py-5 sm:px-6">
+            <div v-if="result.tool !== 'lookupProduct'" class="px-5 py-5 sm:px-6">
                 <p class="text-xs font-medium uppercase tracking-wide text-slate-500">Ação para a operação</p>
               <p class="mt-2 text-sm font-semibold text-slate-900">{{ result.recommendedAction }}</p>
               <p class="mt-1.5 text-sm leading-6 text-slate-600">{{ result.rationale }}</p>

@@ -2,6 +2,7 @@ import { requestOrderLookup } from '../services/requestOrderLookup'
 import { draftCustomerReply } from '../services/draftCustomerReply'
 import { triageOrder } from '../services/triageOrder'
 import { lookupOrder } from '../utils/lookupOrder'
+import { lookupProduct } from '../utils/lookupProduct'
 
 
 export default defineEventHandler(async (event) => {
@@ -21,7 +22,7 @@ export default defineEventHandler(async (event) => {
     return requested
   }
 
-  if (requested.tool !== 'lookupOrder') {
+  if (requested.tool !== 'lookupOrder' && requested.tool !== 'lookupProduct') {
     throw createError({
       statusCode: 502,
       statusMessage: 'Unexpected tool',
@@ -39,26 +40,38 @@ export default defineEventHandler(async (event) => {
     })
   }
 
-  const orderCode =
-    typeof args === 'object' && args !== null && 'orderCode' in args
-      ? args.orderCode
-      : undefined
-
-  const codesInMessage: string[] = message.match(/\bPED-\d+\b/g) ?? []
-
-  if (typeof orderCode !== 'string' || !codesInMessage.includes(orderCode)) {
-    throw createError({
-      statusCode: 502,
-      statusMessage: 'Invalid order code from model',
-    })
+  if (typeof args !== 'object' || args === null || Array.isArray(args)) {
+    throw createError({ statusCode: 502, statusMessage: 'Invalid tool arguments' })
   }
 
-  const result = lookupOrder({ orderCode })
+  let result: ReturnType<typeof lookupOrder> | ReturnType<typeof lookupProduct>
+  let triage: ReturnType<typeof triageOrder> | null = null
+  let validatedArguments: { orderCode: string } | { name: string }
 
-  const triage =
-    result.order?.status === 'in_transit'
-      ? triageOrder(result.order, '2026-12-03')
+  if (requested.tool === 'lookupOrder') {
+    const orderCode = 'orderCode' in args ? args.orderCode : undefined
+    const codesInMessage: string[] = message.match(/\bPED-\d+\b/g) ?? []
+
+    if (typeof orderCode !== 'string' || !codesInMessage.includes(orderCode)) {
+      throw createError({ statusCode: 502, statusMessage: 'Invalid order code from model' })
+    }
+
+    validatedArguments = { orderCode }
+    const orderResult = lookupOrder(validatedArguments)
+    result = orderResult
+    triage = orderResult.order?.status === 'in_transit'
+      ? triageOrder(orderResult.order, '2026-12-03')
       : null
+  } else {
+    const name = 'name' in args ? args.name : undefined
+
+    if (typeof name !== 'string' || name.trim() === '') {
+      throw createError({ statusCode: 502, statusMessage: 'Invalid product name from model' })
+    }
+
+    validatedArguments = { name: name.trim() }
+    result = lookupProduct(validatedArguments)
+  }
 
   const reply = await draftCustomerReply({
     responseId: requested.responseId,
@@ -68,8 +81,8 @@ export default defineEventHandler(async (event) => {
 
 
   return {
-    tool: 'lookupOrder',
-    arguments: { orderCode },
+    tool: requested.tool,
+    arguments: validatedArguments,
     result,
     triage,
     reply,
