@@ -20,7 +20,11 @@ export async function draftCustomerReply({
       'Evite inventar causas, novas datas de entrega ou ações já realizadas.',
       'Se o pedido não foi encontrado, peça ao cliente para conferir o código.',
       'Retorne apenas o texto do rascunho.',
-      'Se a previsão for anterior à data de referência, diga que a previsão original já passou. Se os dados não trouxerem uma nova previsão, informe isso.'
+      'Se a previsão for anterior à data de referência, diga que a previsão original já passou. Se os dados não trouxerem uma nova previsão, informe isso.',
+      'Escreva como uma mensagem direta ao cliente, em português do Brasil.',
+      'Use termos naturais: diga "em trânsito" para in_transit e "entregue" para delivered.',
+      'Evite códigos internos e títulos como "Ação recomendada".',
+      'Se a ação for verificar com a transportadora, apresente-a como próximo passo, sem prometer prazo de retorno.',
     ].join(' '),
     input: [
       {

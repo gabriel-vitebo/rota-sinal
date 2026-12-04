@@ -1,9 +1,50 @@
 <script setup lang="ts">
 import { fixtures, type Fixture } from '~/data/fixtures'
 
+type DisplayResult = {
+  orderStatus: string
+  statusTone: Fixture['statusTone']
+  deliveryForecast: string
+  lastEvent: string
+  recommendedAction: string
+  rationale: string
+  suggestedReply: string
+  tool: string | null
+  arguments: unknown
+  queryResult: unknown
+}
+
+type TriageResponse = {
+  tool: string | null
+  arguments?: unknown
+  result?: { found: boolean; order?: { code: string; status: string; estimatedDeliveryDate: string } }
+  triage?: { action: string } | null
+  reply: string
+}
+
+const actionLabels: Record<string, string> = {
+  check_with_carrier: 'Verificar com a transportadora',
+  monitor_delivery: 'Acompanhar a entrega',
+}
+
+function fromFixture(fixture: Fixture): DisplayResult {
+  return {
+    orderStatus: fixture.orderStatus,
+    statusTone: fixture.statusTone,
+    deliveryForecast: fixture.deliveryForecast,
+    lastEvent: fixture.lastEvent,
+    recommendedAction: fixture.recommendedAction,
+    rationale: fixture.rationale,
+    suggestedReply: fixture.suggestedReply,
+    tool: 'consultarPedido (demonstração)',
+    arguments: fixture.arguments,
+    queryResult: fixture.returnExample,
+  }
+}
+
 const selectedExampleId = ref(fixtures[0]!.id)
 const report = ref(fixtures[0]!.report)
-const result = ref<Fixture | null>(fixtures[0]!)
+const result = ref<DisplayResult | null>(fromFixture(fixtures[0]!))
 const isLoading = ref(false)
 const errorMessage = ref('')
 const copied = ref(false)
@@ -13,7 +54,7 @@ const activeFixture = computed(() => fixtures.find((fixture) => fixture.id === s
 function selectExample(fixture: Fixture) {
   report.value = fixture.report
   selectedExampleId.value = fixture.id
-  result.value = fixture
+  result.value = fromFixture(fixture)
   errorMessage.value = ''
   copied.value = false
   copyError.value = ''
@@ -31,20 +72,52 @@ async function analyzeReport() {
   errorMessage.value = ''
   copied.value = false
   copyError.value = ''
+  selectedExampleId.value = ''
   isLoading.value = true
 
-  // PONTO DE INTEGRAÇÃO: conecte sua chamada ao backend neste evento de submit.
-  // O frontend só exibe um fixture selecionado; texto livre não é interpretado.
-  await new Promise((resolve) => setTimeout(resolve, 450))
+  try {
+    const response = await $fetch<TriageResponse>('/api/triage', {
+      method: 'POST',
+      body: { message: report.value.trim() },
+    })
 
-  if (activeFixture.value && report.value === activeFixture.value.report) {
-    result.value = activeFixture.value
-  } else {
+    if (response.tool === null) {
+      result.value = {
+        orderStatus: 'Código necessário',
+        statusTone: 'neutral',
+        deliveryForecast: 'Não disponível',
+        lastEvent: 'Não consultado',
+        recommendedAction: 'Solicitar o número do pedido ao cliente',
+        rationale: '',
+        suggestedReply: response.reply,
+        tool: null,
+        arguments: null,
+        queryResult: null,
+      }
+    } else {
+      const order = response.result?.order
+      const found = response.result?.found === true && Boolean(order)
+      result.value = {
+        orderStatus: !found ? 'Pedido não localizado' : order!.status === 'in_transit' ? 'Em trânsito' : 'Entregue',
+        statusTone: !found ? 'danger' : order!.status === 'in_transit' ? 'warning' : 'success',
+        deliveryForecast: found ? order!.estimatedDeliveryDate : 'Não disponível',
+        lastEvent: found ? 'Consulte os detalhes da consulta para ver os dados retornados.' : 'Nenhum pedido encontrado',
+        recommendedAction: response.triage?.action
+          ? actionLabels[response.triage.action] ?? response.triage.action
+          : 'Nenhuma ação operacional indicada',
+        rationale: '',
+        suggestedReply: response.reply,
+        tool: response.tool,
+        arguments: response.arguments,
+        queryResult: response.result,
+      }
+    }
+  } catch (error: unknown) {
     result.value = null
-    errorMessage.value = 'A análise de texto livre ainda depende da integração real. Selecione um exemplo para visualizar um resultado de demonstração.'
+    errorMessage.value = error instanceof Error ? error.message : 'Ocorreu um erro ao analisar o relato. Tente novamente.'
+  } finally {
+    isLoading.value = false
   }
-
-  isLoading.value = false
 }
 
 async function copyReply() {
@@ -111,7 +184,7 @@ function toneClasses(tone: Fixture['statusTone']) {
             />
             <p id="free-text-note" class="mt-2 flex items-start gap-2 text-xs leading-5 text-slate-500">
               <span class="mt-0.5 inline-flex size-4 shrink-0 items-center justify-center rounded-full bg-slate-100 font-semibold text-slate-600" aria-hidden="true">i</span>
-              Texto livre ainda depende da integração real. Os resultados abaixo são dados de demonstração.
+              Envie o relato para consultar o pedido e preparar uma resposta.
             </p>
 
             <div class="mt-5 flex flex-col-reverse gap-3 border-t border-slate-100 pt-5 sm:flex-row sm:items-center sm:justify-between">
@@ -153,12 +226,12 @@ function toneClasses(tone: Fixture['statusTone']) {
             </div>
             <span class="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-800 ring-1 ring-inset ring-amber-200">
               <span class="size-1.5 rounded-full bg-amber-500" aria-hidden="true" />
-              Dados de demonstração
+              {{ activeFixture ? 'Dados de demonstração' : 'Consulta à API' }}
             </span>
           </div>
 
           <div v-if="isLoading" class="space-y-4 p-5 sm:p-6" role="status">
-            <span class="sr-only">Carregando resultado de demonstração</span>
+            <span class="sr-only">Carregando resultado</span>
             <div class="h-5 w-32 animate-pulse rounded bg-slate-200" />
             <div class="grid gap-3 sm:grid-cols-2"><div class="h-20 animate-pulse rounded-md bg-slate-100" /><div class="h-20 animate-pulse rounded-md bg-slate-100" /></div>
             <div class="h-28 animate-pulse rounded-md bg-slate-100" />
@@ -184,7 +257,7 @@ function toneClasses(tone: Fixture['statusTone']) {
             </div>
 
             <div class="px-5 py-5 sm:px-6">
-              <p class="text-xs font-medium uppercase tracking-wide text-slate-500">Ação recomendada para a operação</p>
+                <p class="text-xs font-medium uppercase tracking-wide text-slate-500">Ação para a operação</p>
               <p class="mt-2 text-sm font-semibold text-slate-900">{{ result.recommendedAction }}</p>
               <p class="mt-1.5 text-sm leading-6 text-slate-600">{{ result.rationale }}</p>
             </div>
@@ -209,12 +282,12 @@ function toneClasses(tone: Fixture['statusTone']) {
               </summary>
               <div class="mt-4 space-y-4">
                 <div>
-                  <p class="mb-1.5 text-xs font-medium text-slate-500">Ferramenta fictícia · consultarPedido · argumentos</p>
+                  <p class="mb-1.5 text-xs font-medium text-slate-500">Ferramenta · {{ result.tool ?? 'nenhuma ferramenta solicitada' }} · argumentos</p>
                   <pre class="overflow-x-auto rounded-md bg-slate-950 p-3 text-xs leading-5 text-slate-100"><code>{{ JSON.stringify(result.arguments, null, 2) }}</code></pre>
                 </div>
                 <div>
-                  <p class="mb-1.5 text-xs font-medium text-slate-500">Retorno de exemplo</p>
-                  <pre class="overflow-x-auto rounded-md bg-slate-950 p-3 text-xs leading-5 text-slate-100"><code>{{ JSON.stringify(result.returnExample, null, 2) }}</code></pre>
+                  <p class="mb-1.5 text-xs font-medium text-slate-500">Resultado da consulta</p>
+                  <pre class="overflow-x-auto rounded-md bg-slate-950 p-3 text-xs leading-5 text-slate-100"><code>{{ JSON.stringify(result.queryResult, null, 2) }}</code></pre>
                 </div>
               </div>
             </details>
